@@ -804,7 +804,7 @@ impl TurboTasksBackend {
         if matches!(options.consistency, ReadConsistency::Strong) {
             if task
                 .get_persistent_task_type()
-                .is_some_and(|t| !t.native_fn.is_root)
+                .is_some_and(|t| !t.native_fn().is_root)
             {
                 drop(task);
                 drop(reader_task);
@@ -2012,11 +2012,7 @@ impl TurboTasksBackend {
             && let Some(parent_task) = parent_task
             && !parent_task.is_transient()
         {
-            let task_type = CachedTaskType {
-                native_fn,
-                this,
-                arg: arg.take_box(),
-            };
+            let task_type = arg.take_task_type(native_fn, this);
             self.panic_persistent_calling_transient(
                 self.debug_get_task_description(parent_task),
                 Some(&task_type),
@@ -2093,14 +2089,10 @@ impl TurboTasksBackend {
                         (entry.get().1, false)
                     }
                     Entry::Vacant(entry) => {
-                        // Only now do we force the allocation.
-                        // NOTE: if our caller had to perform resolution, then this will have
-                        // already been boxed and take_box just takes it.
-                        let task_type = CachedTaskTypeArc::new(CachedTaskType {
-                            native_fn,
-                            this,
-                            arg: arg.take_box(),
-                        });
+                        // Only now do we force the allocation: the argument is moved from its typed
+                        // storage (the caller's stack, or a resolve task's future) into the new
+                        // task type.
+                        let task_type = arg.take_task_type(native_fn, this);
                         let task_id = if transient {
                             self.transient_task_id_factory.get()
                         } else {
@@ -2425,11 +2417,7 @@ impl TurboTasksBackend {
 
         let (span, future) = match task_type {
             TaskType::Cached(task_type) => {
-                let CachedTaskType {
-                    native_fn,
-                    this,
-                    arg,
-                } = &*task_type;
+                let native_fn = task_type.native_fn();
                 self.track_execution_by_fn(native_fn);
                 (
                     native_fn.span(
@@ -2439,7 +2427,7 @@ impl TurboTasksBackend {
                         #[cfg(feature = "task_dirty_cause")]
                         cause.as_ref(),
                     ),
-                    native_fn.execute(*this, &**arg),
+                    native_fn.execute(task_type.this(), task_type.arg()),
                 )
             }
             TaskType::Transient(task_type) => {
@@ -2638,7 +2626,7 @@ impl TurboTasksBackend {
         // Without dependency tracking, the SessionDependent dirty state is never read (no session
         // restore), so skip the work
         let is_session_dependent = self.should_track_dependencies()
-            && matches!(task.get_task_type(), TaskTypeRef::Cached(tt) if tt.native_fn.is_session_dependent);
+            && matches!(task.get_task_type(), TaskTypeRef::Cached(tt) if tt.native_fn().is_session_dependent);
         let Some(in_progress) = task.get_in_progress_mut() else {
             panic!("Task execution completed, but task is not in progress: {task:#?}");
         };
@@ -2707,9 +2695,9 @@ impl TurboTasksBackend {
         // get the function id for the dirty cause
         #[cfg(feature = "task_dirty_cause")]
         let function_id = match task.get_task_type() {
-            TaskTypeRef::Cached(task_type) => {
-                Some(turbo_tasks::registry::get_function_id(task_type.native_fn))
-            }
+            TaskTypeRef::Cached(task_type) => Some(turbo_tasks::registry::get_function_id(
+                task_type.native_fn(),
+            )),
             TaskTypeRef::Transient(_) => None,
         };
 
@@ -3635,7 +3623,7 @@ impl TurboTasksBackend {
         };
         if task
             .get_persistent_task_type()
-            .is_some_and(|t| !t.native_fn.is_root)
+            .is_some_and(|t| !t.native_fn().is_root)
         {
             drop(task);
             drop(reader);
