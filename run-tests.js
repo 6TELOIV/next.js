@@ -157,14 +157,17 @@ class TestProfile {
   }
 }
 
-// Do not rename or format. sync-react script relies on this line.
-// prettier-ignore
-const nextjsReactPeerVersion = "19.3.1";
+const { nextjsReactPeerVersion } = require('./test/lib/default-test-deps')
 
 let argv = require('yargs/yargs')(process.argv.slice(2))
   .string('type')
   .string('test-pattern')
   .boolean('timings')
+  .string('timings-file')
+  .describe(
+    'timings-file',
+    'Path to test timings JSON file (default: test-timings.json)'
+  )
   .boolean('write-timings')
   .number('retries')
   .number('runs')
@@ -563,6 +566,10 @@ async function main() {
     concurrency: argv.concurrency ?? envConcurrency ?? DEFAULT_CONCURRENCY,
     debug: argv.debug ?? core.isDebug(),
     timings: argv.timings ?? false,
+    timingsFile:
+      typeof argv.timingsFile === 'string' && argv.timingsFile
+        ? argv.timingsFile
+        : 'test-timings.json',
     writeTimings: argv.writeTimings ?? false,
     group: argv.group ?? false,
     testPattern: argv.testPattern ?? false,
@@ -690,7 +697,7 @@ async function main() {
 
   if (shouldUseSharedTimings) {
     console.log('Fetching previous timings data')
-    const timingsFile = path.join(process.cwd(), 'test-timings.json')
+    const timingsFile = path.resolve(process.cwd(), options.timingsFile)
 
     try {
       prevTimings = JSON.parse(await fsp.readFile(timingsFile, 'utf8'))
@@ -698,7 +705,7 @@ async function main() {
     } catch (_) {
       if (options.requireTimings) {
         console.error(
-          'ERROR: --require-timings is set but test-timings.json could not be loaded from disk:',
+          `ERROR: --require-timings is set but ${timingsFile} could not be loaded from disk:`,
           _
         )
         await cleanUpAndExit(1)
